@@ -71,7 +71,16 @@ public class TransactionHistory {
      * @throws IllegalArgumentException if the transaction number already exists in this history.
      */
     public void add(Transaction transaction) {
-        crash(); // TODO: H5.1 - remove if implemented
+        for (int i = 0; i < size; i++) {
+            if (transactions[i].transactionNumber() == transaction.transactionNumber()) {
+                throw new IllegalArgumentException("This transaction already exists!");
+            }
+        }
+        transactions[nextIndex++] = transaction;
+        if (nextIndex == capacity) {
+            nextIndex = 0;
+        }
+        size = Math.min(size + 1, capacity);
     }
 
     /**
@@ -80,8 +89,14 @@ public class TransactionHistory {
      * @param transaction the transaction to update
      * @throws TransactionException if the transaction does not exist in this history.
      */
-    public void update(Transaction transaction) {
-        crash(); // TODO: H5.2 - remove if implemented
+    public void update(Transaction transaction) throws TransactionException {
+        for (int i = 0; i < size; i++) {
+            if (transactions[i].transactionNumber() == transaction.transactionNumber()) {
+                transactions[i] = transaction;
+                return;
+            }
+        }
+        throw new TransactionException("Transaction does not exist!", transaction.transactionNumber());
     }
 
     /**

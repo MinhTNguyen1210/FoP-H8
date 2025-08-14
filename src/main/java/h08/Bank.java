@@ -1,8 +1,8 @@
 package h08;
 
-import java.util.Arrays;
-import java.util.NoSuchElementException;
-import java.util.Objects;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
 
 import static org.tudalgo.algoutils.student.Student.crash;
 
@@ -167,7 +167,13 @@ public class Bank {
      * @return {@code true} if the specified IBAN is already used by an account of the bank
      */
     protected boolean isIbanAlreadyUsed(long iban) {
-        return crash(); // TODO: H2.1 - remove if implemented
+        for (int i=0; i< size; i++){
+            Account account = accounts[i];
+            if (account.getIban() == iban){
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -177,7 +183,11 @@ public class Bank {
      * @return the generated IBAN
      */
     protected long generateIban(Customer customer, long seed) {
-        return crash(); // TODO: H2.2 - remove if implemented
+        long iban = Math.abs(customer.hashCode() * seed);
+        if (isIbanAlreadyUsed(iban)) {
+            iban = generateIban(customer, iban);
+        }
+        return iban;
     }
 
     /**
@@ -186,7 +196,11 @@ public class Bank {
      * @throws IllegalStateException if the bank is full
      */
     public void add(Customer customer) {
-        crash(); // TODO: H2.2 - remove if implemented
+        if (size >= capacity) {
+            throw new IllegalStateException("Bank is full");
+        }
+        accounts[size] = new Account(customer, generateIban(customer, System.nanoTime()), 0, this, new TransactionHistory(transactionHistoryCapacity));
+        size++;
     }
 
     /**
@@ -230,7 +244,13 @@ public class Bank {
      * @throws NoSuchElementException if the account with the specified IBAN does not exist
      */
     public Account remove(long iban) {
-        return crash(); // TODO: H2.3 - remove if implemented
+        assert iban >= 0;
+        int index = getAccountIndex(iban);
+        Account removeAccount = accounts [index];
+        System.arraycopy(accounts, index+1, accounts, index, size - index -1);
+        accounts [size - 1] = null;
+        size--;
+        return removeAccount;
     }
 
     /**
@@ -285,7 +305,12 @@ public class Bank {
      * @throws NoSuchElementException   if the account with the specified IBAN does not exist
      */
     public void deposit(long iban, double amount) {
-        crash(); // TODO: H2.4 - remove if implemented
+        if (amount <= 0){
+            throw new IllegalArgumentException("Amount must be greater than zero");
+        }
+        int index = getAccountIndex(iban);
+        Account account = accounts [index];
+        account.setBalance(account.getBalance() + amount);
     }
 
     /**
@@ -297,7 +322,16 @@ public class Bank {
      * @throws NoSuchElementException   if the account with the specified IBAN does not exist
      */
     public void withdraw(long iban, double amount) {
-        crash(); // TODO: H2.4 - remove if implemented
+        if (amount <= 0){
+            throw new IllegalArgumentException("Amount must be greater than zero");
+        }
+        int index = getAccountIndex(iban);
+        Account account = accounts [index];
+        double newBalance = account.getBalance() - amount;
+        if (newBalance < 0){
+            throw new IllegalArgumentException("Insufficient funds for withdrawal");
+        }
+        account.setBalance(newBalance);
     }
 
     /**
@@ -320,17 +354,117 @@ public class Bank {
      * @return the status of the transaction
      */
     public Status transfer(long senderIBAN, long receiverIBAN, int receiverBIC, double amount, String description) {
-        return crash(); // TODO: H5.3 - remove if implemented
-    }
+        long transactionNumber = generateTransactionNumber();
+        int senderIndex;
+        Bank receiverBank;
+        int receiverIndex;
+        try {
+            senderIndex = getAccountIndex(senderIBAN);
+            receiverBank = getBank(receiverBIC);
+            receiverIndex = receiverBank.getAccountIndex(receiverIBAN);
+        } catch (NoSuchElementException | IllegalArgumentException e) {
+            return Status.CANCELLED;
+        }
+        Account senderAccount = accounts[senderIndex];
+        Account receiverAccount = receiverBank.accounts[receiverIndex];
+        Transaction transaction = new Transaction(
+            senderAccount, receiverAccount,
+            amount, transactionNumber,
+            description, LocalDate.now(), Status.OPEN
+        );
 
+        TransactionHistory senderHistory = senderAccount.getHistory();
+        TransactionHistory receiverHistory = receiverAccount.getHistory();
+        senderHistory.add(transaction);
+        receiverHistory.add(transaction);
+        try {
+            withdraw(senderIBAN, amount);
+            receiverBank.deposit(receiverIBAN, amount);
+            transaction = new Transaction(
+                senderAccount, receiverAccount,
+                amount, transactionNumber,
+                description, transaction.date(), Status.CLOSED
+            );
+            senderHistory.update(transaction);
+            receiverHistory.update(transaction);
+        } catch (Exception e) {
+            transaction = new Transaction(
+                transaction.sourceAccount(), transaction.targetAccount(),
+                transaction.amount(), transaction.transactionNumber(),
+                transaction.description(), transaction.date(), Status.CANCELLED
+            );
+            senderHistory.update(transaction);
+            receiverHistory.update(transaction);
+            return Status.CANCELLED;
+        }
+        return transaction.status();
+    }
     /**
      * Checks for opened transactions and cancels them if they are older than 2 or 4 weeks. If the transaction is older
      * than 2 weeks, the user is notified by transferring the amount to the target account again.
      *
      * @return the open transactions
      */
-    public Transaction[] checkOpenTransactions() {
-        return crash(); // TODO: H5.4 - remove if implemented
+    public Transaction[] checkOpenTransactions() throws TransactionException {
+        LocalDate today = LocalDate.now();
+        int transactionsOlderThanFourWeeks = 0;
+        int length = 0;
+        for (int i = 0; i < size; i++) {
+            Transaction[] currentTransactions = accounts[i].getHistory().getTransactions(Status.OPEN);
+            length += currentTransactions.length;
+
+            // Compute possible exception to transactions older than 4 weeks.
+            for (Transaction transaction : currentTransactions) {
+                if (transaction.date().plusWeeks(4).isBefore(today)) {
+                    transactionsOlderThanFourWeeks++;
+                }
+            }
+        }
+        Transaction[] openTransactions = new Transaction[length];
+        Transaction[] olderThanFourWeeksTransactions = new Transaction[transactionsOlderThanFourWeeks];
+
+        // Index counter for next free index in a result array
+        int index = 0;
+        int indexOlderThanFourWeeks = 0;
+        for (int i = 0; i < size; i++) {
+            Account account = accounts[i];
+            Transaction[] transactions = account.getHistory().getTransactions(Status.OPEN);
+            for (Transaction transaction : transactions) {
+                Account sourceAccount = transaction.sourceAccount();
+                Account targetAccount = transaction.targetAccount();
+                boolean olderThanTwoWeeks = transaction.date().plusWeeks(2).isBefore(today);
+                boolean olderThanFourWeeks = transaction.date().plusWeeks(4).isBefore(today);
+
+                // Cancel the transaction if it is older than 2 or 4 weeks.
+                if (olderThanTwoWeeks || olderThanFourWeeks) {
+                    Transaction cancelledTransaction = new Transaction(
+                        sourceAccount, targetAccount,
+                        transaction.amount(), transaction.transactionNumber(),
+                        transaction.description(), transaction.date(), Status.CANCELLED
+                    );
+                    sourceAccount.getHistory().update(cancelledTransaction);
+                    targetAccount.getHistory().update(cancelledTransaction);
+                    if (olderThanFourWeeks) {
+                        olderThanFourWeeksTransactions[indexOlderThanFourWeeks++] = cancelledTransaction;
+                    }
+                }
+                // If the transaction is older than 2 weeks but not older than four weeks, notify the user.
+                if (olderThanTwoWeeks && !olderThanFourWeeks) {
+                    transfer(
+                        sourceAccount.getIban(),
+                        targetAccount.getIban(),
+                        targetAccount.getBank().getBic(),
+                        transaction.amount(),
+                        transaction.description()
+                    );
+                }
+                openTransactions[index++] = transaction;
+            }
+        }
+        if (olderThanFourWeeksTransactions.length > 0) {
+            throw new TransactionException(olderThanFourWeeksTransactions);
+        }
+        return openTransactions;
     }
 
     @Override

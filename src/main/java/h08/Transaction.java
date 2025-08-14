@@ -38,7 +38,14 @@ public record Transaction(
      * @throws BadTimestampException if the date is in the future
      */
     public Transaction {
-        crash(); // TODO: H4.2 - remove if implemented
+       assert sourceAccount != null : "Sender must not be null";
+       assert targetAccount != null : "Receiver must not be null";
+       assert description != null : "Description must not be null";
+       assert date != null : "Date must not be null";
+       assert status != null : "Status must not be null";
+       LocalDate currentDate = LocalDate.now();
+       if (date.isAfter(currentDate)){
+           throw new BadTimestampException(date);
+       }
     }
-
 }
